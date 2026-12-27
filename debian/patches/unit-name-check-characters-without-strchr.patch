@@ -1,0 +1,36 @@
+From: David Lechner <david@lechnology.com>
+Date: Sun, 27 Dec 2026 01:53:47 -0600
+Subject: [PATCH] unit-name: check characters without strchr
+
+unit_name_is_valid() looked for each character in a list of 70 characters. This
+was 14% of the time that systemd needs to load the units.
+
+Forwarded: no
+---
+ src/basic/unit-name.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/src/basic/unit-name.c b/src/basic/unit-name.c
+index d5e95ce..f5b3182 100644
+--- a/src/basic/unit-name.c
++++ b/src/basic/unit-name.c
+@@ -39,6 +39,10 @@
+ #define LONG_UNIT_NAME_HASH_KEY SD_ID128_MAKE(ec,f2,37,fb,58,32,4a,32,84,9f,06,9b,0d,21,eb,9a)
+ #define UNIT_NAME_HASH_LENGTH_CHARS 16
+ 
++static bool valid_char_with_at(char c) {
++        return ascii_isdigit(c) || ascii_isalpha(c) || IN_SET(c, '@', ':', '-', '_', '.', '\\');
++}
++
+ bool unit_name_is_valid(const char *n, UnitNameFlags flags) {
+         const char *e, *i, *at;
+ 
+@@ -65,7 +69,7 @@ bool unit_name_is_valid(const char *n, UnitNameFlags flags) {
+                 if (*i == '@' && !at)
+                         at = i;
+ 
+-                if (!strchr(VALID_CHARS_WITH_AT, *i))
++                if (!valid_char_with_at(*i))
+                         return false;
+         }
+ 

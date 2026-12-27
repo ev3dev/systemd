@@ -1,0 +1,184 @@
+From: David Lechner <david@lechnology.com>
+Date: Sun, 27 Dec 2026 01:53:47 -0600
+Subject: [PATCH] dropin: do not look for each name in each directory
+
+systemd looks for many possible drop-in directories for each unit, and does this
+in each directory that can have units. Almost none of them exist. Remember the
+names that do exist, and skip the others.
+
+Upstream made this faster in another way in commit 5ef251098 ("shared/dropin:
+don't re-derive drop-in name candidates per lookup dir"). On the EV3, this patch
+alone is faster than that commit.
+
+Forwarded: no
+---
+ src/core/unit.c        |  3 ++
+ src/shared/dropin.c    | 77 +++++++++++++++++++++++++++++-------------
+ src/shared/unit-file.c |  6 +++-
+ 3 files changed, 62 insertions(+), 24 deletions(-)
+
+diff --git a/src/core/unit.c b/src/core/unit.c
+index 7843f48..e214703 100644
+--- a/src/core/unit.c
++++ b/src/core/unit.c
+@@ -4660,6 +4660,9 @@ int unit_write_setting(Unit *u, UnitWriteFlags flags, const char *name, const ch
+                 r = set_put_strdup(&u->manager->unit_path_cache, p);
+                 if (r < 0)
+                         return r;
++                r = set_put_strdup(&u->manager->unit_path_cache, basename(p));
++                if (r < 0)
++                        return r;
+         }
+ 
+         r = write_string_file(q, wrapped, WRITE_STRING_FILE_CREATE|WRITE_STRING_FILE_ATOMIC|WRITE_STRING_FILE_LABEL);
+diff --git a/src/shared/dropin.c b/src/shared/dropin.c
+index 2e285f8..38c8b0e 100644
+--- a/src/shared/dropin.c
++++ b/src/shared/dropin.c
+@@ -146,31 +146,30 @@ static int unit_file_add_dir(
+         return 0;
+ }
+ 
+-static int unit_file_find_dirs(
+-                const char *original_root,
++static int unit_file_find_dir_names(
+                 Set *unit_path_cache,
+-                const char *unit_path,
+                 const char *name,
+                 const char *suffix,
+-                char ***dirs) {
++                char ***names) {
+ 
+         _cleanup_free_ char *prefix = NULL, *instance = NULL, *built = NULL;
+         bool is_instance, chopped;
+         const char *dash;
+         UnitType type;
+-        char *path;
++        char *dir_name;
+         size_t n;
+         int r;
+ 
+-        assert(unit_path);
+         assert(name);
+         assert(suffix);
+ 
+-        path = strjoina(unit_path, "/", name, suffix);
+-        if (!unit_path_cache || set_get(unit_path_cache, path)) {
+-                r = unit_file_add_dir(original_root, path, dirs);
++        /* The cache contains the names of all drop-in directories in addition to the paths. Most units do not have
++         * any, so this avoids to look for each name in each directory of the search path. */
++        dir_name = strjoina(name, suffix);
++        if (!unit_path_cache || set_contains(unit_path_cache, dir_name)) {
++                r = strv_extend(names, dir_name);
+                 if (r < 0)
+-                        return r;
++                        return log_oom();
+         }
+ 
+         is_instance = unit_name_is_valid(name, UNIT_NAME_INSTANCE);
+@@ -181,7 +180,7 @@ static int unit_file_find_dirs(
+                 if (r < 0)
+                         return log_error_errno(r, "Failed to generate template from unit name: %m");
+ 
+-                r = unit_file_find_dirs(original_root, unit_path_cache, unit_path, template, suffix, dirs);
++                r = unit_file_find_dir_names(unit_path_cache, template, suffix, names);
+                 if (r < 0)
+                         return r;
+         }
+@@ -240,7 +239,42 @@ static int unit_file_find_dirs(
+         if (r < 0)
+                 return log_error_errno(r, "Failed to build prefix unit name: %m");
+ 
+-        return unit_file_find_dirs(original_root, unit_path_cache, unit_path, built, suffix, dirs);
++        return unit_file_find_dir_names(unit_path_cache, built, suffix, names);
++}
++
++static int unit_file_find_dirs(
++                const char *original_root,
++                Set *unit_path_cache,
++                char **lookup_path,
++                const char *name,
++                const char *suffix,
++                char ***dirs) {
++
++        _cleanup_strv_free_ char **names = NULL;
++        int ret = 0, r;
++
++        /* On failure, still use the names that were found. */
++        r = unit_file_find_dir_names(unit_path_cache, name, suffix, &names);
++        if (r < 0)
++                ret = r;
++
++        STRV_FOREACH(p, lookup_path)
++                STRV_FOREACH(n, names) {
++                        _cleanup_free_ char *path = path_join(*p, *n);
++                        if (!path)
++                                return log_oom();
++
++                        if (unit_path_cache && !set_contains(unit_path_cache, path))
++                                continue;
++
++                        r = unit_file_add_dir(original_root, path, dirs);
++                        if (r < 0) {
++                                ret = r;
++                                break;
++                        }
++                }
++
++        return ret;
+ }
+ 
+ int unit_file_find_dropin_paths(
+@@ -260,12 +294,10 @@ int unit_file_find_dropin_paths(
+         assert(ret);
+ 
+         if (name)
+-                STRV_FOREACH(p, lookup_path)
+-                        (void) unit_file_find_dirs(original_root, unit_path_cache, *p, name, dir_suffix, &dirs);
++                (void) unit_file_find_dirs(original_root, unit_path_cache, lookup_path, name, dir_suffix, &dirs);
+ 
+         SET_FOREACH(n, aliases)
+-                STRV_FOREACH(p, lookup_path)
+-                        (void) unit_file_find_dirs(original_root, unit_path_cache, *p, n, dir_suffix, &dirs);
++                (void) unit_file_find_dirs(original_root, unit_path_cache, lookup_path, n, dir_suffix, &dirs);
+ 
+         /* All the names in the unit are of the same type so just grab one. */
+         n = name ?: (const char*) set_first(aliases);
+@@ -279,13 +311,12 @@ int unit_file_find_dropin_paths(
+ 
+                 /* Special top level drop in for "<unit type>.<suffix>". Add this last as it's the most generic
+                  * and should be able to be overridden by more specific drop-ins. */
+-                STRV_FOREACH(p, lookup_path)
+-                        (void) unit_file_find_dirs(original_root,
+-                                                   unit_path_cache,
+-                                                   *p,
+-                                                   unit_type_to_string(type),
+-                                                   dir_suffix,
+-                                                   &dirs);
++                (void) unit_file_find_dirs(original_root,
++                                           unit_path_cache,
++                                           lookup_path,
++                                           unit_type_to_string(type),
++                                           dir_suffix,
++                                           &dirs);
+         }
+ 
+         if (strv_isempty(dirs)) {
+diff --git a/src/shared/unit-file.c b/src/shared/unit-file.c
+index 5bb5802..167e7f9 100644
+--- a/src/shared/unit-file.c
++++ b/src/shared/unit-file.c
+@@ -517,8 +517,12 @@ int unit_file_build_name_map(
+                         } else
+                                 _filename_free = filename; /* Make sure we free the filename. */
+ 
+-                        if (de->d_type == DT_DIR || (de->d_type == DT_LNK && symlink_to_dir))
++                        if (de->d_type == DT_DIR || (de->d_type == DT_LNK && symlink_to_dir)) {
++                                /* Also add the name of the directory, see unit_file_find_dir_names(). */
++                                if (paths && set_put_strdup(&paths, de->d_name) < 0)
++                                        return log_oom();
+                                 continue;
++                        }
+ 
+                         assert(IN_SET(de->d_type, DT_REG, DT_LNK));
+ 

@@ -1,0 +1,24 @@
+From: David Lechner <david@lechnology.com>
+Date: Sun, 27 Dec 2026 13:48:51 -0600
+Subject: [PATCH] meson: do not resolve all symbols at program start
+
+systemd-executor runs for every service, and finding all symbols takes longer
+than its real work on the EV3.
+
+Forwarded: no
+---
+ meson.build | 1 -
+ 1 file changed, 1 deletion(-)
+
+diff --git a/meson.build b/meson.build
+index b9d8d52..7ee8fb9 100644
+--- a/meson.build
++++ b/meson.build
+@@ -453,7 +453,6 @@ endif
+ # run 'meson configure' to see what is enabled
+ possible_link_flags = [
+         '-Wl,--fatal-warnings',
+-        '-Wl,-z,now',
+         '-Wl,-z,relro',
+         '-Wl,-z,gcs-report-dynamic=none',
+ ]

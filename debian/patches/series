@@ -1,0 +1,4 @@
+hashmap-map-hashes-to-buckets-without-a-division.patch
+dropin-do-not-look-for-each-name-in-each-directory.patch
+unit-name-check-characters-without-strchr.patch
+meson-do-not-resolve-all-symbols-at-program-start.patch

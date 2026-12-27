@@ -1,0 +1,83 @@
+From: Daan De Meyer <daan@amutable.com>
+Date: Mon, 12 Oct 2026 17:18:35 +0200
+Subject: [PATCH] hashmap: map hashes to buckets without a division
+
+base_bucket_hash() maps a hash to a bucket with hash % n_buckets, and
+next_idx() and prev_idx() use a modulo for every step of a probe.
+n_buckets is the size of a power-of-two allocation divided by the size of
+an entry and its DIB byte. It is not a power of two, so each modulo
+compiles to a division. On 32-bit architectures, the 64-bit modulo in
+base_bucket_hash() is a call to __umoddi3(). resize_buckets() also
+divides UINT_MAX by the entry size on every insert. The division checks
+for an overflow that is only possible when the map grows.
+
+Map the hash with a multiplication and a shift, wrap around in
+next_idx() and prev_idx() with a comparison, and check for the overflow
+only when the map grows. Bucket placement changes, and with it the
+iteration order of Hashmap and Set. The order already depends on a
+random key per process.
+
+AMD Ryzen AI 9 HX PRO 370, gcc 16.2.1, -O2, 64-bit keys with
+trivial_hash_ops, nanoseconds per operation, median of five runs. A fill
+operation is a lookup that misses, a second lookup, and a
+hashmap_replace() on a map that starts empty.
+
+    entries  operation  before  after
+       6500  lookup      21.85  21.54
+       6500  fill        55.24  53.16
+     300000  lookup      49.89  46.55
+     300000  fill        52.24  49.61
+
+Origin: upstream, https://github.com/systemd/systemd/commit/44b87ddbf76fbad3d63ecd57671e791c6742552e
+---
+ src/basic/hashmap.c | 15 +++++++++------
+ 1 file changed, 9 insertions(+), 6 deletions(-)
+
+diff --git a/src/basic/hashmap.c b/src/basic/hashmap.c
+index 951f63a..c010c8b 100644
+--- a/src/basic/hashmap.c
++++ b/src/basic/hashmap.c
+@@ -351,7 +351,10 @@ static unsigned base_bucket_hash(HashmapBase *h, const void *p) {
+ 
+         hash = siphash24_finalize(&state);
+ 
+-        return (unsigned) (hash % n_buckets(h));
++        /* n_buckets is not a power of two, so a modulo needs a division. Multiplying the upper 32 bits of
++         * the hash with n_buckets and keeping the upper 32 bits of the product maps the hash to
++         * [0, n_buckets) almost as evenly, without a division. */
++        return (unsigned) (((hash >> 32) * n_buckets(h)) >> 32);
+ }
+ #define bucket_hash(h, p) base_bucket_hash(HASHMAP_BASE(h), p)
+ 
+@@ -505,11 +508,11 @@ static void bucket_move_entry(HashmapBase *h, struct swap_entries *swap,
+ }
+ 
+ static unsigned next_idx(HashmapBase *h, unsigned idx) {
+-        return (idx + 1U) % n_buckets(h);
++        return idx + 1U < n_buckets(h) ? idx + 1U : 0U;
+ }
+ 
+ static unsigned prev_idx(HashmapBase *h, unsigned idx) {
+-        return (n_buckets(h) + idx - 1U) % n_buckets(h);
++        return idx > 0U ? idx - 1U : n_buckets(h) - 1U;
+ }
+ 
+ static void* entry_value(HashmapBase *h, struct hashmap_base_entry *e) {
+@@ -1122,14 +1125,14 @@ static int resize_buckets(HashmapBase *h, unsigned entries_add) {
+         if (_unlikely_(new_n_buckets < new_n_entries))
+                 return -ENOMEM;
+ 
+-        if (_unlikely_(new_n_buckets > UINT_MAX / (hi->entry_size + sizeof(dib_raw_t))))
+-                return -ENOMEM;
+-
+         old_n_buckets = n_buckets(h);
+ 
+         if (_likely_(new_n_buckets <= old_n_buckets))
+                 return 0;
+ 
++        if (_unlikely_(new_n_buckets > UINT_MAX / (hi->entry_size + sizeof(dib_raw_t))))
++                return -ENOMEM;
++
+         new_shift = log2u_round_up(MAX(
+                         new_n_buckets * (hi->entry_size + sizeof(dib_raw_t)),
+                         2 * sizeof(struct direct_storage)));
