@@ -1,4 +1,4 @@
-systemd (257.13-1~deb13u1+ev3dev1) UNRELEASED; urgency=medium
+systemd (257.13-1~deb13u1+ev3dev1) trixie; urgency=medium
 
   * Make programs and services start faster on the EV3:
     - Use an upstream patch for faster hash tables.
@@ -11,7 +11,7 @@ systemd (257.13-1~deb13u1+ev3dev1) UNRELEASED; urgency=medium
     packages use.
   * Change the maintainer, repository and support address to ev3dev.
 
- -- David Lechner <david@lechnology.com>  Sun, 27 Dec 2026 13:49:31 -0600
+ -- David Lechner <david@lechnology.com>  Sun, 27 Dec 2026 16:25:01 -0600
 
 systemd (257.13-1~deb13u1) trixie; urgency=medium
 
