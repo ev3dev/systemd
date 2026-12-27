@@ -57,6 +57,9 @@ endif
 export DEB_BUILD_MAINT_OPTIONS = optimize=+lto hardening=+pie $(DEB_BUILD_OPTIONS)
 
 CONFFLAGS = \
+	-Dlink-executor-shared=false \
+	-Dlink-udev-shared=false \
+	-Dlink-systemctl-shared=false \
 	-Dstatic-libsystemd=true \
 	-Dversion-tag="$(VERSION_TAG)" \
 	-Dquotaon-path=/usr/sbin/quotaon \
@@ -98,7 +101,8 @@ CONFFLAGS = \
 	-Drepart=enabled \
 	-Dfdisk=enabled \
 	-Dsysext=true \
-	-Dselinux=enabled \
+	-Dselinux=disabled \
+	-Dseccomp=disabled \
 	-Dhwdb=true \
 	-Dsysusers=true \
 	-Dinstall-tests=$(if $(filter noinsttest,$(DEB_BUILD_PROFILES)),false,true) \
@@ -170,7 +174,7 @@ CONFFLAGS += \
 	-Dpwquality=disabled \
 	-Dhomed=disabled \
 	-Duserdb=false \
-	-Dpcre2=disabled \
+	-Dpcre2=enabled \
 	-Dukify=disabled \
 	-Dbootloader=disabled \
 	-Dbpf-framework=disabled \
