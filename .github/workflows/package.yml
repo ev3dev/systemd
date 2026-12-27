@@ -1,0 +1,21 @@
+name: Package
+
+on:
+  push:
+    branches: [ev3dev-trixie]
+    tags: ['ev3dev-trixie/*']
+  pull_request:
+  workflow_dispatch: # dry run of a release
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    uses: ev3dev/.github/.github/workflows/debian-package.yml@v1
+    with:
+      upstream-tarballs: true
+      build-profiles: stage1 nodoc nocheck noinsttest
+      test-packages: systemd systemd-sysv udev libsystemd-shared libsystemd0 libudev1 libpam-systemd
+      dry-run: ${{ github.event_name == 'workflow_dispatch' }}
+    secrets: inherit

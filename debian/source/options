@@ -1,0 +1,2 @@
+# The source package does not need the workflows of the git repository.
+extend-diff-ignore = "^\.github/"
