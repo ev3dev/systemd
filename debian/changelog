@@ -9,6 +9,7 @@ systemd (257.13-1~deb13u1+ev3dev1) UNRELEASED; urgency=medium
     - Disable SELinux and seccomp. The EV3 kernel does not have them.
   * Keep "journalctl --grep" in the stage1 build profile, which the ev3dev
     packages use.
+  * Change the maintainer, repository and support address to ev3dev.
 
  -- David Lechner <david@lechnology.com>  Sun, 27 Dec 2026 13:49:31 -0600
 
