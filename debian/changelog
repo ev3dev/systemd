@@ -1,3 +1,17 @@
+systemd (257.13-1~deb13u1+ev3dev1) UNRELEASED; urgency=medium
+
+  * Make programs and services start faster on the EV3:
+    - Use an upstream patch for faster hash tables.
+    - Add patches for a faster drop-in lookup and check of unit names.
+    - Add a patch to resolve symbols only when they are used.
+    - Link systemd-executor, udevd and systemctl to libsystemd-shared
+      statically.
+    - Disable SELinux and seccomp. The EV3 kernel does not have them.
+  * Keep "journalctl --grep" in the stage1 build profile, which the ev3dev
+    packages use.
+
+ -- David Lechner <david@lechnology.com>  Sun, 27 Dec 2026 13:49:31 -0600
+
 systemd (257.13-1~deb13u1) trixie; urgency=medium
 
   [ Luca Boccassi ]
