@@ -1,0 +1,61 @@
+#!/bin/bash
+# Prepares the update to Debian's newest version of this package:
+#
+#   .github/debian-update SUITE
+#
+# This imports the source package into the debian/SUITE, upstream and
+# pristine-tar branches and merges it into a new branch of ev3dev-SUITE. It does
+# not push anything. If it stops with an error, finish the update by hand. It
+# needs docker, and the devscripts, git-buildpackage and pristine-tar packages.
+
+set -euo pipefail
+
+suite="$1"
+source="$(dpkg-parsechangelog -S Source)"
+ours="$(dpkg-parsechangelog -S Version)"
+download="$(mktemp -d)"
+
+# Let apt check the signatures, with the keys from the Debian image.
+docker run --rm -i -v "$download:/download" "debian:$suite" bash -eu << EOF
+sed -i 's/^Types: deb$/Types: deb-src/' /etc/apt/sources.list.d/debian.sources
+apt-get update -q
+cd /download
+apt-get source -q --download-only "$source"
+chown -R $(id -u):$(id -g) .
+EOF
+
+dsc="$(echo "$download"/*.dsc)"
+version="$(sed -n 's/^Version: //p' "$dsc")"
+if ! dpkg --compare-versions "$version" gt "${ours%+ev3dev*}"; then
+	echo "$ours is up to date. Debian has $version."
+	exit
+fi
+
+branch="debian-update/$(tr '~:' '_%' <<< "$version")"
+if git show-ref --quiet "refs/remotes/origin/$branch"; then
+	echo "The branch $branch is already on GitHub."
+	exit
+fi
+
+# Leave out the workflows from upstream. GitHub Actions is not allowed to push
+# changes to workflows, and we do not use them.
+git checkout "debian/$suite"
+gbp import-dsc --filter=.github --no-sign-tags --pristine-tar \
+	--upstream-branch=upstream --debian-branch="debian/$suite" "$dsc"
+
+git checkout -b "$branch" "ev3dev-$suite"
+
+# Both sides change the top of the changelog, so sort the entries by version.
+git config merge.changelog.driver 'dpkg-mergechangelogs -m %O %A %B %A'
+echo 'debian/changelog merge=changelog' >> "$(git rev-parse --git-path info/attributes)"
+git merge -m "Merge Debian's $source $version" "debian/$suite"
+
+# Check that our patches still apply.
+dpkg-source --before-build .
+dpkg-source --after-build .
+
+dch --newversion "$version+ev3dev1" --distribution UNRELEASED \
+	"Update to Debian's version $version."
+git commit -m 'Update changelog' debian/changelog
+
+echo "Created the branch $branch"

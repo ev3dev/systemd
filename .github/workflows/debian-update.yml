@@ -1,0 +1,58 @@
+name: Debian update
+
+# Opens a pull request when Debian has a newer version of this package. apt
+# prefers the ev3dev archive, so users only get Debian's security updates when
+# we release them. If this fails, update the package by hand.
+
+on:
+  schedule:
+    - cron: '23 6 * * 1' # Mondays, 06:23 UTC
+  workflow_dispatch:
+
+permissions:
+  actions: write # to keep this workflow enabled
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEBFULLNAME: github-actions[bot]
+      DEBEMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+    steps:
+      # GitHub turns off scheduled workflows after 60 days without a commit.
+      - name: Keep this workflow enabled
+        run: gh workflow enable debian-update.yml -R "$GITHUB_REPOSITORY"
+      - uses: actions/checkout@v7
+        with:
+          ref: ev3dev-trixie
+          fetch-depth: 0
+      - name: Install the tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -qy --no-install-recommends devscripts git-buildpackage pristine-tar
+      - name: Import the update
+        run: |
+          git config user.name "$DEBFULLNAME"
+          git config user.email "$DEBEMAIL"
+          for branch in debian/trixie upstream pristine-tar; do
+            git branch "$branch" "origin/$branch"
+          done
+          .github/debian-update trixie
+      - name: Open a pull request
+        run: |
+          branch="$(git branch --show-current)"
+          if [ "$branch" = ev3dev-trixie ]; then
+            exit # nothing to do
+          fi
+          # The build needs the upstream tag and the pristine-tar branch.
+          git push --atomic --follow-tags origin debian/trixie upstream pristine-tar "$branch"
+          gh pr create --base ev3dev-trixie --title "$(git log -1 --format=%s HEAD~)" --body-file - << 'EOF'
+          Debian has a newer version. This merges it with our changes.
+
+          - Read the new entries in `debian/changelog`.
+          - Start the build with "Approve workflows to run".
+          - Use "Create a merge commit". The next update needs the history.
+          EOF
